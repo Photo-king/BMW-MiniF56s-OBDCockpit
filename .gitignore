@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.DS_Store
+._*
+/references/MINI-EntryNav2-JCW-Gauge/
+/references/jcw-preview.html
+/references/.build/
+/references/cooper-s-preview.html
+/references/.checkout-*/
+/runtime*.tar*

@@ -1,0 +1,721 @@
+diff --git a/src/jcw_draw.cpp b/src/jcw_draw.cpp
+index 1ade2b6..ce294cd 100644
+--- a/src/jcw_draw.cpp
++++ b/src/jcw_draw.cpp
+@@ -23,11 +23,6 @@ const Color labelCol  = 0xc7d1dc;
+ const Color unitCol   = 0xadb9c7;
+ const Color dimCol    = 0xb6c2cf;
+ const Color red       = 0xff4f4b;
+-const Color green     = 0x4cd985;
+-const Color greenText = 0x76f2a6;
+-const Color gold      = 0xffd36e;
+-const Color mint      = 0x62d4ad;
+-const Color ice       = 0x5cccf5;
+ 
+ const double kSteerSign = -1.0; // BMW CDS driving.steeringWheel.angle is +left / -right; canvas angles are +clockwise (right)
+ const double rad = 0.017453292519943295;
+@@ -483,533 +478,186 @@ struct Number {
+   }
+ };
+ 
+-Color temp(int k, double t) {
+-  const int stops[2][6] = {{60, 70, 85, 108, 115, 120}, {60, 70, 90, 115, 125, 135}};
+-  // Crisp ice-blue cold start -> vivid green normal -> amber/red hot
+-  const unsigned cols[] = {0x6bc7ff, 0x5cccf5, 0x4cd985, 0x4cd985, 0xffb347, 0xff4b44};
+-  for (int i = 1; i < 6; ++i)
+-    if (t <= stops[k][i]) {
+-      double f = sat((t - stops[k][i - 1]) / (stops[k][i] - stops[k][i - 1]));
+-      return mix(cols[i - 1], cols[i], f * f * (3.0 - 2.0 * f));
+-    }
+-  return cols[5];
+-}
+-
+-// B48 JCW RPM color curve: ice-blue idle/cruise -> cyan-mint -> amber -> redline (>=6200)
+-Color rpmCol(double rpm) {
+-  const double stops[5] = {800, 3200, 4800, 5800, 6500};
+-  const unsigned cols[5] = {0x5cccf5, 0x58d4be, 0xf2c852, 0xff8c42, 0xff4b44};
+-  if (rpm <= stops[0]) return cols[0];
+-  for (int i = 1; i < 5; ++i) {
+-    if (rpm <= stops[i]) {
+-      double f = sat((rpm - stops[i - 1]) / (stops[i] - stops[i - 1]));
+-      return mix(cols[i - 1], cols[i], f * f * (3.0 - 2.0 * f));
+-    }
+-  }
+-  return cols[4];
+-}
+-
+-double sweep(double r) { return asin(lo(0.95, 222.0 / (r + 24.0))) / rad; }
+-
+-// Dynamic fill + optional redline + scale ticks + recessed needle + peak jewel (static channel already cached).
+-void gaugeDynamic(Canvas &p, const View &v, int id, int peak, double r, int side, bool pedal, double full, Color col,
+-                  double hot, bool ticksInside = false) {
+-  const double tw = 32.0;
+-  double m = side < 0 ? 180.0 : 0.0;
+-  double h = sweep(r);
+-  // side=+1: normal up=-1, brake down=+1; side=-1: normal/throttle up=+1, brake down=-1
+-  double dir = (id == 3) ? (double)side : (double)(-side);
+-  double a = pedal ? m : m - dir * h;
+-  double b = m + dir * h;
+-  double edge = asin(lo(0.995, (height * 0.5 + 12.0) / (r - tw * 0.5))) / rad;
+-
+-  if (valid(v, id) && v.v[id] > 0.0) {
+-    double frac = sat(v.v[id] / full);
+-    if (frac >= 0.005) {
+-      double endA = v.v[id] >= full ? m + dir * edge : a + (b - a) * frac;
+-      p.arcDomedFill(r, pedal ? a : m - dir * edge, endA, col, tw);
+-    }
+-  }
+-  double tickSign = ticksInside ? -1.0 : 1.0;
+-  if (hot > 0.0) {
+-    double hotR = r + tickSign * (tw * 0.5 + 2.6);
+-    p.arc(hotR, a + (b - a) * hot, b, red, 5.2, 46);
+-    p.arc(hotR, a + (b - a) * hot, b, red, 2.4, 245);
+-  }
+-  for (int i = 0; i <= 8; ++i) {
+-    bool major = (i % 2 == 0);
+-    double t0 = tickSign * (tw * 0.5 + 1.0);
+-    double t1 = tickSign * (tw * 0.5 + (major ? 4.2 : 2.6));
+-    p.mark(r, a + (b - a) * i / 8.0, lo(t0, t1), hi(t0, t1),
+-           major ? 0xe5ecf4 : 0x9aa8b8, major ? 1.2 : 1.0, major ? 205 : 140);
+-  }
+-  if (valid(v, id)) {
+-    double t = a + (b - a) * sat(v.v[id] / full);
+-    p.channelNeedle(r, t, tw);
+-  }
+-  if (valid(v, peak) && v.v[peak] > 0.0) {
+-    double tp = a + (b - a) * sat(v.v[peak] / full);
+-    double p0 = tickSign * (tw * 0.5 + 2.0), p1 = tickSign * (tw * 0.5 + 8.6);
+-    p.mark(r, tp, lo(p0, p1), hi(p0, p1), 0x05080c, 4.8, 185);
+-    p.mark(r, tp, lo(p0, p1), hi(p0, p1), gold, 2.6, 255);
+-  }
+-}
+-
+ void watermark(Canvas &p) {
+   p.text(p.cx + 506, height - 20, "Open Source · Built by TAO", 12, 0x96a3b2, 0, 155);
+ }
+ 
+-// ---- Page 0: Home (7-Arc Symmetric Sport Monitor) -------------------------------------------------------------------
+-// Left 3: R3=496 Throttle/Brake (top/bottom wedges) | R2=384 RPM (0..7000) | R1=270 Gear (mirrored)
+-// Center: G-FORCE clean obsidian dial (R=214, full pure-white dot matrix)
+-// Right 4: R1=270 Oil | R2=384 Coolant | R3=496 Torque | R4=608 Power
+-void buildHomeStatic(Canvas &p) {
+-  const double tw = 32.0;
+-  p.top = 0;
+-  p.bottom = height;
+-
+-  // Smoked-glass inter-ring backing bands (80..82px clear channels) + top/bottom left corner wedges
+-  p.labelScrim(402, 478, -1, 90);
+-  p.labelScrim(288, 366, -1, 92);
+-  p.labelScrim(288, 366,  1, 92);
+-  p.labelScrim(402, 478,  1, 92);
+-  p.labelScrim(514, 590,  1, 90);
+-  p.labelScrim(626, 708,  1, 86);
+-  p.softEllipseScrim(36, 40, 44, 34, 112);
+-  p.softEllipseScrim(36, height - 40, 44, 34, 112);
+-
+-  // All 7 concentric 3D CNC recessed track channels: Left 3 (496/384/270) + Right 4 (270/384/496/608)
+-  const double radiiL[3] = {496.0, 384.0, 270.0};
+-  for (int i = 0; i < 3; ++i) {
+-    double e = asin(lo(0.995, (height * 0.5 + 12.0) / (radiiL[i] - tw * 0.5))) / rad;
+-    p.arcChannel(radiiL[i], 180.0 - e, 180.0 + e, tw);
+-  }
+-  const double radiiR[4] = {270.0, 384.0, 496.0, 608.0};
+-  for (int i = 0; i < 4; ++i) {
+-    double e = asin(lo(0.995, (height * 0.5 + 12.0) / (radiiR[i] - tw * 0.5))) / rad;
+-    p.arcChannel(radiiR[i], -e, e, tw);
+-  }
+-  // Horizontal divider notch at 180° (9 o'clock) separating Throttle (top) & Brake (bottom) on Left Ring 3
+-  p.mark(496.0, 180.0, -14.5, 14.5, 0x05080c, 2.8, 225);
+-  p.mark(496.0, 180.0, -13.0, 13.0, 0x6c7d90, 1.2, 175);
+-
+-  // Static titles & units — all 6 midline columns share exact horizontal baselines (cy-36 / cy+2 / cy+38)
+-  p.text(36, 24,          "油门",   15, greenText);
+-  p.text(36, height - 52, "制动",   15, 0xff928e);
+-  p.text(p.cx - 440, p.cy - 36, "转速",   15, labelCol);
+-  p.text(p.cx - 440, p.cy + 38, "rpm",    12, unitCol);
+-  p.text(p.cx - 327, p.cy - 36, "挡位",   15, labelCol);
+-
+-  p.text(p.cx + 327, p.cy - 36, "机油",   15, labelCol);
+-  p.text(p.cx + 327, p.cy + 38, "°C",     12, unitCol);
+-  p.text(p.cx + 440, p.cy - 36, "冷却液", 15, labelCol);
+-  p.text(p.cx + 440, p.cy + 38, "°C",     12, unitCol);
+-  p.text(p.cx + 552, p.cy - 36, "扭矩",   15, labelCol);
+-  p.text(p.cx + 552, p.cy + 38, "N·m",    12, unitCol);
+-  p.text(p.cx + 664, p.cy - 36, "功率",   15, labelCol);
+-  p.text(p.cx + 664, p.cy + 38, "kW",     12, unitCol);
++// Cooper S home page. Keep the original screen IDs and physical ring center.
++const Color copper = 0xff9d58;
++const Color track = 0x44332c;
++const double dialRadius = 158.0;
++
++struct HomeReadout {
++  int field;
++  int x, y;
++  const char *label;
++  const char *unit;
++  double scale, warning;
++};
+ 
+-  // Central clean obsidian dial well + directional metallic bezel + full circular pure-white dot matrix
+-  p.drawDialWell(214.0);
+-  const double radius = 168.0, grid = 15.6;
+-  for (int j = -10; j <= 10; ++j)
+-    for (int i = -10; i <= 10; ++i) {
+-      double x = i * grid, y = j * grid, d = sqrt(x * x + y * y);
+-      if (d > radius) continue;
+-      double falloff = 1.0 - 0.68 * pow(d / radius, 1.35);
+-      double tx1 = x / 62.0, ty1 = (y + 122.0) / 15.0;
+-      double tx2 = x / 38.0, ty2 = (y + 96.0) / 14.0;
+-      double textMask = hi(exp(-(tx1 * tx1 + ty1 * ty1) * 1.8), exp(-(tx2 * tx2 + ty2 * ty2) * 1.8));
+-      double dotAlpha = (42.0 + 118.0 * falloff) * (1.0 - 0.55 * textMask);
+-      p.dot(p.cx + x, p.cy + y, 1.85, 0xffffff, (int)(dotAlpha + 0.5));
+-    }
++const HomeReadout homeReadouts[] = {
++  {46, 230, 154, "转速", "rpm", 7000, 6500},
++  {2,  230, 312, "油门", "%",   100,  101},
++  {1,  853, 154, "机油温度", "°C", 150, 130},
++  {0,  853, 312, "冷却液", "°C", 130, 115}
++};
+ 
+-  // Inner quadrant brackets
+-  const int ends[] = {306, 344, 16, 74, 106, 164, 196, 234};
+-  for (int i = 0; i < 8; i += 2) {
+-    p.arc(200.0, ends[i], ends[i + 1], 0xc8d2dd, 2.4, 175);
+-    p.mark(200.0, ends[i], -8.0, 0.0, 0xc8d2dd, 2.2, 175);
+-    p.mark(200.0, ends[i + 1], -8.0, 0.0, 0xc8d2dd, 2.2, 175);
++void buildHomeStatic(Canvas &p) {
++  p.softEllipseScrim(p.cx, p.cy, 630, 296, 230);
++  p.dot(p.cx, p.cy, dialRadius - 9.0, 0x191516);
++  p.arc(dialRadius + 14, 0, 360, track, 2);
++  p.arc(dialRadius, 135, 405, track, 8);
++  for (int i = 0; i <= 26; ++i)
++    p.mark(dialRadius, 135 + i * 270.0 / 26, -16, -10, 0x826a5e, 1.3);
++  p.text(p.cx, p.cy + 45, "km/h", 29, unitCol);
++  for (unsigned i = 0; i < sizeof homeReadouts / sizeof homeReadouts[0]; ++i) {
++    const HomeReadout &reading = homeReadouts[i];
++    p.text(reading.x, reading.y - 32, reading.label, 15, labelCol);
++    const int unitSize = reading.field == 46 ? 12 : 15;
++    p.text(reading.x + 77, reading.y + 5, reading.unit, unitSize, unitCol);
++    p.rect(reading.x - 94, reading.y + 32, 188, 3, track);
+   }
+-
+-  // Static G-FORCE header with tight dark cushion & 1px 4-way soft outline
+-  p.softEllipseScrim(p.cx, p.cy - 122, 66, 14, 155);
+-  p.softEllipseScrim(p.cx, p.cy - 96, 42, 13, 160);
+-  const double ox[4] = {-1.0, 1.0, 0.0, 0.0}, oy[4] = {0.0, 0.0, -1.0, 1.0};
+-  for (int k = 0; k < 4; ++k) p.drawTextRaw(p.cx + ox[k], p.cy - 122 + oy[k], "G - F O R C E", 18, 0x030508, 0, 170);
+-  p.text(p.cx, p.cy - 122, "G - F O R C E", 18, 0xffffff, 0, 210);
++  watermark(p);
+ }
+ 
+ void drawHomeDynamic(Canvas &p, const View &v) {
+-  static const Color palette[] = {0x6bb8ff, 0x56d0eb, 0x4adbb8, 0x8ad96e,
+-                                  0xebc659, 0xf2a35c, 0xc092e8, 0x9997f5};
+-  const double tw = 32.0;
+-  p.top = 0;
+-  p.bottom = height;
+-
+-  // Left Ring 3 (R=496): Split Throttle (top green) / Brake (bottom red), inner ticks, no redline
+-  gaugeDynamic(p, v, 2, 16, 496.0, -1, true, 100.0, green, 0.0, true);
+-  gaugeDynamic(p, v, 3, 17, 496.0, -1, true,   1.0, red,   0.0, true);
+-
+-  // Left Ring 2 (R=384): Engine RPM (0..7000 rpm, 6500 redline)
+-  double rpmVal = valid(v, 46) ? v.v[46] : 0.0;
+-  gaugeDynamic(p, v, 46, 47, 384.0, -1, false, 7000.0, rpmCol(rpmVal), 6500.0 / 7000.0);
+-
+-  // Left Ring 1 (R=270): Gear dynamic highlight capsule & ticks (mirrored cleanly to left!)
+-  int gear = valid(v, 4) && v.v[4] >= 1 && v.v[4] <= 12 ? (int)v.v[4] : 0;
+-  const char *names[] = {"—", "N", "R", "P", "D", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"};
+-  Color gearBarCol = gear >= 5   ? palette[gear - 5]
+-                   : gear == 3   ? 0x58687c
+-                   : gear == 2   ? 0xe06d5e
+-                   : gear        ? 0x629fb8
+-                                 : 0x3b4450;
+-  Color gearTextCol = gear >= 5  ? palette[gear - 5]
+-                    : gear == 2  ? 0xff8577
+-                    : gear       ? 0xf0f5fa
+-                                 : labelCol;
+-  double gEdge = asin(lo(0.995, (height * 0.5 + 12.0) / (270.0 - tw * 0.5))) / rad;
+-  double gSweep = sweep(270.0);
+-  if (gear >= 5) {
+-    p.arcDomedFill(270.0, 180.0 - gEdge, 180.0 + gEdge, scaleCol(gearBarCol, 0.58), tw, 138, false);
+-    double a = 180.0 - gSweep * (1.0 - 2.0 * (gear - 5) / 7.0);
+-    p.arcDomedFill(270.0, a - 7.5, a + 7.5, gearBarCol, tw, 255, true);
+-    p.channelNeedle(270.0, a, tw);
+-  } else if (gear >= 1) {
+-    p.arcDomedFill(270.0, 180.0 - 13.0, 180.0 + 13.0, gearBarCol, tw, 235, true);
+-  }
+-  for (int i = 0; i <= 7; ++i) {
+-    double a = 180.0 - gSweep * (1.0 - 2.0 * i / 7.0);
+-    bool active = (gear >= 5 && (gear - 5) == i);
+-    p.mark(270.0, a, tw * 0.5 + 1.0, tw * 0.5 + (active ? 5.2 : 3.4),
+-           active ? white : 0x9aa8b8, active ? 2.0 : 1.0, active ? 245 : 130);
+-  }
+-
+-  // Right Rings 1..4: Oil (270), Coolant (384), Torque (496), Power (608)
+-  gaugeDynamic(p, v, 1, 15, 270.0, 1, false, 150.0, temp(1, valid(v, 1) ? v.v[1] : 0.0), 0.9);
+-  gaugeDynamic(p, v, 0, 14, 384.0, 1, false, 130.0, temp(0, valid(v, 0) ? v.v[0] : 0.0), 120.0 / 130.0);
+-  gaugeDynamic(p, v, 6, 18, 496.0, 1, false, 360.0, 0xe87c6c, 0.87);
+-  gaugeDynamic(p, v, 7, 19, 608.0, 1, false, 170.0, 0xc3d0dc, 0.87);
+-
+-  // Dynamic numeric readouts — Left side
+-  p.text(34, 52, Number(v, 2, 0, "%").s, 20, white);
+-  bool braking = valid(v, 3) && v.v[3] > 0.0;
+-  p.text(36, height - 24, valid(v, 3) ? (braking ? "作用" : "释放") : "—", 20, braking ? 0xffa6a2 : white);
+-
+-  // 29px RPM keeps 4 digits (e.g. 6500) generous & clean between R3 and R2
+-  p.text(p.cx - 440, p.cy + 2, Number(v, 46, 0).s, 29, white);
+-  p.text(p.cx - 327, p.cy + 2, names[gear], 35, gearTextCol);
+-  int hint = valid(v, 5) && v.v[5] == 1 ? 1 : valid(v, 5) && v.v[5] == 2 ? 2 : 0;
+-  p.text(p.cx - 327, p.cy + 38, hint == 1 ? "↑ 升挡" : hint == 2 ? "↓ 降挡" : "—", 17, hint ? gold : unitCol);
+-
+-  // Dynamic numeric readouts — Right side
+-  p.text(p.cx + 327, p.cy + 2, Number(v, 1, 0).s, 35, white);
+-  p.text(p.cx + 440, p.cy + 2, Number(v, 0, 0).s, 35, white);
+-  p.text(p.cx + 552, p.cy + 2, Number(v, 6, 0).s, 35, white);
+-  p.text(p.cx + 664, p.cy + 2, Number(v, 7, 0).s, 35, white);
+-
+-  // G-force live trail overlay (only heated dots draw per frame; static pure-white dots are already cached!)
+-  const double radius = 168.0, grid = 15.6;
+-  bool live = valid(v, 8) && valid(v, 9), clock = valid(v, 37);
+-  double now = clock ? v.v[37] : 0, dx = 0, dy = 0, g = 0;
+-  static double stamp[21][21], previous;
+-  static bool seen[21][21];
+-  if (!clock || now < previous) memset(seen, 0, sizeof seen);
+-  previous = now;
+-  if (live) {
+-    double x = v.v[8], y = v.v[9];
+-    g = sqrt(x * x + y * y);
+-    double scale = radius / hi(1.5, g);
+-    dx = -x * scale;
+-    dy = y * scale;
+-    if (clock) {
+-      int i = (int)floor(dx / grid + 0.5) + 10, j = (int)floor(dy / grid + 0.5) + 10;
+-      if (i >= 0 && i < 21 && j >= 0 && j < 21) {
+-        seen[j][i] = true;
+-        stamp[j][i] = now;
+-      }
+-    }
+-  }
+-  for (int j = -10; j <= 10; ++j)
+-    for (int i = -10; i <= 10; ++i) {
+-      if (!seen[j + 10][i + 10]) continue;
+-      double f = sat(1.0 - (now - stamp[j + 10][i + 10]) / 10.0);
+-      if (f <= 0.01) continue;
+-      double x = i * grid, y = j * grid;
+-      if (sqrt(x * x + y * y) > radius) continue;
+-      if (f > 0.05) p.dot(p.cx + x, p.cy + y, 3.8 + 1.4 * f, 0xff5a64, (int)(56.0 * f));
+-      p.dot(p.cx + x, p.cy + y, 1.85 + 1.35 * f, mix(0xffffff, 0xff6b72, f), (int)(160.0 + 95.0 * f));
+-    }
+-
+-  // 4-direction G MAX arc labels
+-  for (int i = 0; i < 4; ++i) {
+-    char s[50];
+-    snprintf(s, sizeof s, "%s%s", Number(v, 10 + i, 2).s, i == 0 ? "g MAX" : "");
+-    int n = 0;
+-    const char *q = s;
+-    while (*q) { decode(q); ++n; }
+-    q = s;
+-    for (int j = 0; j < n; ++j) {
+-      const char *start = q;
+-      decode(q);
+-      char one[5] = {0};
+-      memcpy(one, start, q - start);
+-      double a = -90.0 + i * 90.0 + (i == 2 ? -1.0 : 1.0) * (j - (n - 1) * 0.5) * 2.9;
+-      p.text(p.cx + 190.0 * cos(a * rad), p.cy + 190.0 * sin(a * rad), one, 14,
+-             i == 0 ? 0xf0f4f8 : 0xd2dbe5, a + (i == 2 ? -90.0 : 90.0), 150);
+-    }
+-  }
+-  char magnitude[48];
+-  if (live) snprintf(magnitude, sizeof magnitude, "%.2f g", g);
+-  else strcpy(magnitude, "—");
+-  const double ox[4] = {-1.0, 1.0, 0.0, 0.0}, oy[4] = {0.0, 0.0, -1.0, 1.0};
+-  for (int k = 0; k < 4; ++k) p.drawTextRaw(p.cx + ox[k], p.cy - 96 + oy[k], magnitude, 17, 0x030508, 0, 175);
+-  p.text(p.cx, p.cy - 96, magnitude, 17, 0xedf3f9, 0, 200);
+-  if (live) {
+-    p.glowDot(p.cx + dx, p.cy + dy, 6.8, 0xffffff, 0xffffff);
++  const int speed = 28;
++  if (valid(v, speed))
++    p.arc(dialRadius, 135, 135 + 270 * sat(v.v[speed] / 260), copper, 8);
++  p.text(p.cx, p.cy - 15, Number(v, speed, 0).s, 76);
++  const int gear = valid(v, 4) && v.v[4] >= 1 && v.v[4] <= 12 ? (int)v.v[4] : 0;
++  const char *gearNames[] = {"—", "N", "R", "P", "D", "D1", "D2", "D3",
++                             "D4", "D5", "D6", "D7", "D8"};
++  p.text(p.cx, p.cy + 91, gearNames[gear], 35, copper);
++  for (unsigned i = 0; i < sizeof homeReadouts / sizeof homeReadouts[0]; ++i) {
++    const HomeReadout &reading = homeReadouts[i];
++    const bool present = valid(v, reading.field);
++    const double value = present ? v.v[reading.field] : 0;
++    const bool hot = present && value >= reading.warning;
++    p.text(reading.x, reading.y, Number(v, reading.field, 0).s, 43, hot ? red : white);
++    if (present && value > 0)
++      p.rect(reading.x - 94, reading.y + 32, 188 * sat(value / reading.scale), 3, hot ? red : copper);
+   }
+ }
+ 
+-// ---- Secondary Pages (1: Trip, 2: Performance, 3: Vehicle Status) ---------------------------------------------------
+-void buildSecondaryBaseStatic(Canvas &p) {
+-  const double tw = 42.0;
+-  p.top = 0;
+-  p.bottom = height;
+-
+-  p.labelScrim(456, 542, -1, 84);
+-  p.labelScrim(310, 410, -1, 90);
+-  p.labelScrim(310, 410,  1, 90);
+-  p.labelScrim(456, 558,  1, 84);
+-
+-  const double radii[2] = {434.0, 286.0};
+-  for (int i = 0; i < 2; ++i) {
+-    double e = asin(lo(0.995, (height * 0.5 + 12.0) / (radii[i] - tw * 0.5))) / rad;
+-    p.arcChannel(radii[i], 180.0 - e, 180.0 + e, tw);
+-    p.arcChannel(radii[i], -e, e, tw);
+-  }
+-
+-  p.drawDialWell(208.0);
+-  p.arc(185.0, 0, 360, 0x2c3642, 3.0, 200);
+-  for (int j = 0; j < 60; ++j) {
+-    int l = j % 5 ? 2 : 5;
+-    p.mark(174.0, j * 6.0, -l, l, j % 5 ? 0x647282 : 0xeef3f8, j % 5 ? 1.0 : 2.0, j % 5 ? 175 : 235);
++// Secondary pages share the home page's centered dial and two rows of readouts.
++struct SideReading {
++  int field;
++  const char *label, *unit;
++  int precision, labelSize;
++};
++const SideReading tripReadings[] = {
++  {20, "剩余油量", "L", 0, 18}, {21, "预计续航", "km", 0, 18},
++  {22, "本次平均", "L/100 km", 1, 18}, {23, "已耗燃油", "L", 1, 18}
++};
++const SideReading performanceReadings[] = {
++  {32, "60–100", "s", 1, 18}, {33, "80–120", "s", 1, 18},
++  {34, "100–0 制动", "m", 1, 18}, {35, "¼ 英里", "s", 1, 18}
++};
++const SideReading vehicleReadings[] = {
++  {39, "车外温度", "°C", 1, 18}, {40, "车内温度", "°C", 1, 18},
++  {41, "蒸发箱", "°C", 0, 18}, {42, "12V 电瓶", "%", 0, 18}
++};
++const int sideX[] = {230, 230, 853, 853};
++const int sideY[] = {154, 312, 154, 312};
++
++void secondaryStatic(Canvas &p, const SideReading *readings) {
++  p.softEllipseScrim(p.cx, p.cy, 630, 296, 230);
++  p.dot(p.cx, p.cy, dialRadius - 9.0, 0x191516);
++  p.arc(dialRadius + 14, 0, 360, track, 2);
++  p.arc(dialRadius, 135, 405, track, 8);
++  for (int i = 0; i < 4; ++i) {
++    p.text(sideX[i], sideY[i] - 32, readings[i].label, readings[i].labelSize, labelCol);
++    p.text(sideX[i], sideY[i] + 34, readings[i].unit, 15, unitCol);
+   }
+-  p.softEllipseScrim(p.cx, height - 20, 178, 22, 128);
+   watermark(p);
+ }
+-
+-void bandRangeDynamic(Canvas &p, const View &v, int id, int side, double r, double loV, double hiV, Color col) {
+-  const double tw = 42.0;
+-  int m = side < 0 ? 180 : 0;
+-  double h = asin(lo(0.95, 222.0 / (r + 24.0))) / rad;
+-  double e = asin(lo(0.995, (height * 0.5 + 12.0) / (r - tw * 0.5))) / rad;
+-  double a = m + side * h, b = m - side * h;
+-
+-  if (valid(v, id)) {
+-    double f = sat((v.v[id] - loV) / (hiV - loV));
+-    double t = a + (b - a) * f;
+-    if (f > 0.005)
+-      p.arcDomedFill(r, m + side * e, f >= 1.0 ? m - side * e : t, col, tw);
+-    p.channelNeedle(r, t, tw);
+-  }
+-}
+-
+-void bandDynamic(Canvas &p, const View &v, int id, int side, double r, double full, Color col) {
+-  bandRangeDynamic(p, v, id, side, r, 0.0, full, col);
++void drawSides(Canvas &p, const View &v, const SideReading *readings) {
++  for (int i = 0; i < 4; ++i)
++    p.text(sideX[i], sideY[i], Number(v, readings[i].field, readings[i].precision).s, 43, white);
+ }
+ 
+ void buildTripStatic(Canvas &p) {
+-  buildSecondaryBaseStatic(p);
+-  p.text(p.cx - 498, p.cy - 46, "剩余油量", 18, labelCol);
+-  p.text(p.cx - 498, p.cy + 48, "L",       15, unitCol);
+-  p.text(p.cx - 360, p.cy - 46, "预计续航", 18, labelCol);
+-  p.text(p.cx - 360, p.cy + 48, "km",      15, unitCol);
+-  p.text(p.cx + 360, p.cy - 46, "本次平均", 18, labelCol);
+-  p.text(p.cx + 360, p.cy + 48, "L/100 km",15, unitCol);
+-  p.text(p.cx + 506, p.cy - 46, "已耗燃油", 18, labelCol);
+-  p.text(p.cx + 506, p.cy + 48, "L",       15, unitCol);
+-  p.text(p.cx, p.cy - 120, "FUEL  /  TRIP", 16, mint);
+-  p.text(p.cx, p.cy - 82,  "瞬时油耗", 23, white);
+-  p.text(p.cx, p.cy + 82,  "近 5 分钟", 13, dimCol);
+-  p.rect(p.cx - 75, p.cy + 131, 150, 1, 0x4c5a6a, 140);
++  secondaryStatic(p, tripReadings);
++  p.text(p.cx, p.cy - 91, "瞬时油耗", 23, copper);
++  p.text(p.cx, p.cy + 64, "近 5 分钟", 13, dimCol);
++  p.rect(p.cx - 74, p.cy + 111, 148, 1, track);
+ }
+ 
+ void drawTripDynamic(Canvas &p, const View &v) {
+-  bandDynamic(p, v, 20, -1, 434, 44,  mix(0xf1a14f, 0x56d1a4, valid(v, 20) ? (v.v[20] - 5) / 12 : 0));
+-  bandDynamic(p, v, 21, -1, 286, 600, mix(0xeeb05c, 0x62d0be, valid(v, 21) ? (v.v[21] - 60) / 130 : 0));
+-  bandDynamic(p, v, 22,  1, 286, 16,  mix(0x66cfbc, 0xebaa62, valid(v, 22) ? (v.v[22] - 7) / 6 : 0));
+-  bandDynamic(p, v, 23,  1, 434, 44,  0x76b4de);
+-
+-  p.text(p.cx - 498, p.cy + 2, Number(v, 20, 0).s, 43, white);
+-  p.text(p.cx - 360, p.cy + 2, Number(v, 21, 0).s, 43, white);
+-  p.text(p.cx + 360, p.cy + 2, Number(v, 22, 1).s, 43, white);
+-  p.text(p.cx + 506, p.cy + 2, Number(v, 23, 1).s, 43, white);
+-
+-  bool idle = valid(v, 28) && v.v[28] < 5;
+-  int rate = idle ? 25 : 24;
+-  p.text(p.cx, p.cy - 16, Number(v, rate, 1).s, 73, white);
+-  p.text(p.cx, p.cy + 38, idle ? "L/h" : "L/100 km", 20, dimCol);
+-  for (int i = 0; i < 30; ++i)
+-    if (v.historyOk[i] && v.history[i] >= 0 && v.history[i] < 1e12) {
+-      int h = (int)(1 + 30 * sat(v.history[i] / 20));
+-      for (int y = p.cy + 130 - h; y < p.cy + 130; ++y) {
+-        double t = (double)(p.cy + 130 - y) / hi(1.0, (double)h);
+-        Color bc = i == 29 ? white : mix(scaleCol(mint, 0.62), mint, t);
+-        for (int x = 0; x < 3; ++x)
+-          p.pix(p.cx - 74 + 5 * i + x, y, bc, 255);
+-      }
+-    }
++  drawSides(p, v, tripReadings);
++  const bool idle = valid(v, 25);
++  const int rate = idle ? 25 : 24;
++  p.text(p.cx, p.cy - 27, Number(v, rate, 1).s, 73, white);
++  p.text(p.cx, p.cy + 27, idle ? "L/h" : "L/100 km", 20, dimCol);
++  for (int i = 0; i < 30; ++i) {
++    if (!v.historyOk[i] || !(v.history[i] >= 0 && v.history[i] < 1e12)) continue;
++    const int bar = (int)(1 + 24 * sat(v.history[i] / 20));
++    p.rect(p.cx - 74 + 5 * i, p.cy + 110 - bar, 3, bar, i == 29 ? white : copper);
++  }
+   char time[32] = "—", footer[128];
+   if (valid(v, 27) && v.v[27] >= 0 && v.v[27] < 1e8) {
+-    int m = (int)v.v[27];
+-    snprintf(time, sizeof time, "%02d:%02d", m / 60, m % 60);
++    const int minutes = (int)v.v[27];
++    snprintf(time, sizeof time, "%02d:%02d", minutes / 60, minutes % 60);
+   }
+   snprintf(footer, sizeof footer, "本次里程 %s · 时长 %s", Number(v, 26, 1, " km").s, time);
+-  p.text(p.cx, height - 20, footer, 17, 0xdce4ee);
+-  if (valid(v, rate)) {
+-    double endA = 138.0 + 264.0 * sat(v.v[rate] / (idle ? 4.0 : 20.0));
+-    p.arc(185.0, 138.0, endA, mint, 9.0, 50);
+-    p.arc(185.0, 138.0, endA, mint, 4.2, 255);
+-  }
++  p.text(p.cx, height - 36, footer, 17, labelCol);
++  if (valid(v, rate))
++    p.arc(dialRadius, 135, 135 + 270 * sat(v.v[rate] / (idle ? 4.0 : 20.0)), copper, 8);
+ }
+ 
+ void buildPerfStatic(Canvas &p) {
+-  buildSecondaryBaseStatic(p);
+-  p.text(p.cx - 498, p.cy - 46, "60–100",     18, labelCol);
+-  p.text(p.cx - 498, p.cy + 48, "s  ·  km/h", 15, unitCol);
+-  p.text(p.cx - 360, p.cy - 46, "80–120",     18, labelCol);
+-  p.text(p.cx - 360, p.cy + 48, "s  ·  km/h", 15, unitCol);
+-  p.text(p.cx + 360, p.cy - 46, "100–0 制动", 18, labelCol);
+-  p.text(p.cx + 360, p.cy + 48, "m",          15, unitCol);
+-  p.text(p.cx + 506, p.cy - 46, "¼ 英里",     18, labelCol);
+-  p.text(p.cx + 506, p.cy + 48, "s",          15, unitCol);
+-  p.text(p.cx, p.cy - 118, "JCW  /  PERFORMANCE", 15, 0xff756c);
+-  p.text(p.cx, p.cy - 66,  "0–100 km/h", 29, white);
+-  p.text(p.cx, height - 19, "0–100 原厂参考 6.1 s   /   非本车成绩", 14, 0xd4dde7);
++  secondaryStatic(p, performanceReadings);
++  p.text(p.cx, p.cy - 86, "0–100 km/h", 29, copper);
+ }
+ 
+ void drawPerfDynamic(Canvas &p, const View &v) {
+-  bandDynamic(p, v, 32, -1, 434, 8,  0x6bcad6);
+-  bandDynamic(p, v, 33, -1, 286, 10, 0x68ace3);
+-  bandDynamic(p, v, 34,  1, 286, 60, 0xe5946c);
+-  bandDynamic(p, v, 35,  1, 434, 24, 0xb79ee0);
+-
+-  p.text(p.cx - 498, p.cy + 2, Number(v, 32, 1).s, 43, white);
+-  p.text(p.cx - 360, p.cy + 2, Number(v, 33, 1).s, 43, white);
+-  p.text(p.cx + 360, p.cy + 2, Number(v, 34, 1).s, 35, white);
+-  p.text(p.cx + 506, p.cy + 2, Number(v, 35, 1).s, 35, white);
+-
+-  int status = valid(v, 36) && v.v[36] >= 0 && v.v[36] < 5 ? (int)v.v[36] : 0;
+-  bool running = status == 2 && valid(v, 29);
+-  bool showLast = !running && status > 1 && valid(v, 30);
++  drawSides(p, v, performanceReadings);
++  const int status = valid(v, 36) && v.v[36] >= 0 && v.v[36] < 5 ? (int)v.v[36] : 0;
++  const bool running = status == 2 && valid(v, 29);
++  const bool showLast = !running && status > 1 && valid(v, 30);
+   const char *state = running ? "计时中" : showLast ? "上次成绩" : status ? "待测" : "无数据";
+-  p.text(p.cx, p.cy + 8, running ? Number(v, 29, 1).s : showLast ? Number(v, 30, 1).s : "—", 76, white);
++  p.text(p.cx, p.cy - 13, running ? Number(v, 29, 1).s : showLast ? Number(v, 30, 1).s : "—", 76);
+   char line[80];
+   snprintf(line, sizeof line, "%s  /  s", state);
+-  p.text(p.cx, p.cy + 62, line, 16, dimCol);
++  p.text(p.cx, p.cy + 45, line, 16, dimCol);
+   snprintf(line, sizeof line, "最佳  %s", Number(v, 31, 1, " s").s);
+-  p.text(p.cx, p.cy + 110, line, 23, valid(v, 31) ? 0xffd276 : dimCol);
+-  if (running && valid(v, 28)) {
+-    double endA = -90.0 + 360.0 * sat(v.v[28] / 100.0);
+-    p.arc(185.0, -90.0, endA, 0xff6259, 9.0, 54);
+-    p.arc(185.0, -90.0, endA, 0xff6259, 4.2, 255);
+-  }
+-}
+-
+-Color extTempCol(double t) {
+-  if (t <= 10) return mix(0x5ab9f5, 0x64d0b8, (t + 10) / 20.0);
+-  if (t <= 28) return mix(0x64d0b8, 0xe8b55d, (t - 10) / 18.0);
+-  return mix(0xe8b55d, 0xee6d5c, (t - 28) / 14.0);
+-}
+-Color intTempCol(double t) {
+-  if (t <= 22) return mix(0x5ec6e6, 0x68c9a3, (t - 10) / 12.0);
+-  return mix(0x68c9a3, 0xe9ae5c, (t - 22) / 14.0);
+-}
+-Color evapCol(double t) {
+-  if (t <= 12) return mix(0x3ec5ff, 0x5cc8f0, (t - 2) / 10.0);
+-  return mix(0x5cc8f0, 0x7c97b2, (t - 12) / 18.0);
+-}
+-Color batCol(double b) {
+-  if (b <= 50) return mix(0xef5a52, 0xe8a84f, (b - 25) / 25.0);
+-  if (b <= 75) return mix(0xe8a84f, 0x57d18c, (b - 50) / 25.0);
+-  return 0x57d18c;
++  p.text(p.cx, p.cy + 94, line, 23, copper);
++  if (running && valid(v, 28))
++    p.arc(dialRadius, 135, 135 + 270 * sat(v.v[28] / 100.0), copper, 8);
+ }
+ 
+ void buildVehicleStatic(Canvas &p) {
+-  buildSecondaryBaseStatic(p);
+-  p.mark(185.0, -90.0, -5.0, 5.0, white, 2.5);
+-  p.text(p.cx - 498, p.cy - 46, "车外温度", 18, labelCol);
+-  p.text(p.cx - 498, p.cy + 48, "°C",      15, unitCol);
+-  p.text(p.cx - 360, p.cy - 46, "车内温度", 18, labelCol);
+-  p.text(p.cx - 360, p.cy + 48, "°C",      15, unitCol);
+-  p.text(p.cx + 360, p.cy - 46, "蒸发箱",   18, labelCol);
+-  p.text(p.cx + 360, p.cy + 48, "°C",      15, unitCol);
+-  p.text(p.cx + 506, p.cy - 46, "12V 电瓶", 18, labelCol);
+-  p.text(p.cx + 506, p.cy + 48, "%",       15, unitCol);
+-  p.text(p.cx, p.cy - 98, "JCW  /  VEHICLE", 15, ice);
+-  p.text(p.cx, p.cy - 66, "方向盘转角", 20, 0xe2e9f0);
++  secondaryStatic(p, vehicleReadings);
++  p.text(p.cx, p.cy - 91, "方向盘转角", 20, copper);
++  p.mark(dialRadius, -90, -8, 6, labelCol, 2);
+ }
+ 
+ void drawVehicleDynamic(Canvas &p, const View &v) {
+-  bandRangeDynamic(p, v, 39, -1, 434, -20.0, 50.0, valid(v, 39) ? extTempCol(v.v[39]) : 0x333a41);
+-  bandRangeDynamic(p, v, 40, -1, 286,   0.0, 50.0, valid(v, 40) ? intTempCol(v.v[40]) : 0x333a41);
+-  bandRangeDynamic(p, v, 41,  1, 286,   0.0, 45.0, valid(v, 41) ? evapCol(v.v[41])    : 0x333a41);
+-  bandRangeDynamic(p, v, 42,  1, 434,   0.0,100.0, valid(v, 42) ? batCol(v.v[42])     : 0x333a41);
+-
+-  bool hasSteer = valid(v, 38);
+-  double steer = hasSteer ? kSteerSign * v.v[38] : 0.0;
+-  Color rimCol = hasSteer ? 0x3e4b5b : 0x262e38;
+-  Color spokeCol = hasSteer ? 0x343f4d : 0x1f252e;
+-  p.arc(148.0, 0, 360, 0x05080d, 15.0, 140);
+-  p.arc(148.0, 0, 360, rimCol, 11.0, 235);
+-  p.arc(148.0, 0, 360, 0x6c7d91, 1.5, hasSteer ? 190 : 90);
+-  p.mark(131.0, steer + 0.0,   -12, 13, spokeCol, 12, 225);
+-  p.mark(131.0, steer + 180.0, -12, 13, spokeCol, 12, 225);
+-  p.mark(131.0, steer + 82.0,  -12, 13, spokeCol, 7, 225);
+-  p.mark(131.0, steer + 98.0,  -12, 13, spokeCol, 7, 225);
+-  p.arc(148.0, -90 + steer - 4.5, -90 + steer + 4.5, hasSteer ? red : 0x693437, 12.0, 255);
+-
+-  if (hasSteer && fabs(steer) >= 1.0) {
+-    double sweepDeg = 165.0 * sat(fabs(steer) / 500.0);
+-    double endA = steer < 0 ? (-90.0 - sweepDeg) : (-90.0 + sweepDeg);
+-    p.arc(185.0, -90.0, endA, ice, 10.0, 52);
+-    p.arc(185.0, -90.0, endA, ice, 5.0, 255);
+-    p.mark(185.0, endA, -5.5, 5.5, white, 3.0, 255);
+-  }
+-
+-  p.text(p.cx - 498, p.cy + 2, Number(v, 39, 1).s, 35, white);
+-  p.text(p.cx - 360, p.cy + 2, Number(v, 40, 1).s, 35, white);
+-  p.text(p.cx + 360, p.cy + 2, Number(v, 41, 0).s, 43, white);
+-  p.text(p.cx + 506, p.cy + 2, Number(v, 42, 0).s, 43, white);
+-
+-  char degBuf[32];
+-  if (hasSteer) snprintf(degBuf, sizeof degBuf, "%.0f°", fabs(steer));
+-  else strcpy(degBuf, "—");
+-  p.text(p.cx + (hasSteer ? 8 : 0), p.cy - 4, degBuf, 73, hasSteer ? white : dimCol);
+-
+-  const char *dirTxt = "EPS 待机";
+-  Color dirCol = dimCol;
++  drawSides(p, v, vehicleReadings);
++  const bool hasSteer = valid(v, 38);
++  const double steer = hasSteer ? kSteerSign * v.v[38] : 0.0;
++  char degrees[32] = "—";
+   if (hasSteer) {
+-    if (fabs(steer) < 2.0) { dirTxt = "回正"; dirCol = 0x7ad6b0; }
+-    else if (steer < 0)    { dirTxt = "← 左打"; dirCol = ice; }
+-    else                   { dirTxt = "右打 →"; dirCol = ice; }
+-  }
+-  p.text(p.cx, p.cy + 48, dirTxt, 20, dirCol);
+-
+-  const char *engTxt = "发动机  —";
+-  Color engCol = dimCol;
++    snprintf(degrees, sizeof degrees, "%.0f°", fabs(steer));
++    const double end = -90 + (steer < 0 ? -1 : 1) * 130 * sat(fabs(steer) / 500.0);
++    p.arc(dialRadius, -90, end, copper, 5);
++    p.mark(dialRadius, end, -5, 5, copper, 4);
++  }
++  p.text(p.cx, p.cy - 16, degrees, 73);
++  const char *direction = !hasSteer ? "EPS 待机" : fabs(steer) < 2 ? "回正" :
++                          steer < 0 ? "← 左打" : "右打 →";
++  p.text(p.cx, p.cy + 40, direction, 20, labelCol);
++  const char *engine = "发动机  —";
+   if (valid(v, 43)) {
+-    int st = (int)(v.v[43] + 0.5);
+-    if (st == 2)      { engTxt = "发动机  运行中"; engCol = greenText; }
+-    else if (st == 1) { engTxt = "发动机  启动中"; engCol = gold; }
+-    else              { engTxt = "发动机  已熄火"; engCol = dimCol; }
+-  }
+-  p.text(p.cx, p.cy + 84, engTxt, 17, engCol);
+-
+-  char fFuel[32] = "—", fSpd[32] = "—", footer[128];
+-  if (valid(v, 44)) snprintf(fFuel, sizeof fFuel, "%.1f L/100km", v.v[44]);
+-  if (valid(v, 45)) snprintf(fSpd,  sizeof fSpd,  "%.1f km/h", v.v[45]);
+-  snprintf(footer, sizeof footer, "均耗 %s · 均速 %s", fFuel, fSpd);
+-  p.text(p.cx, height - 20, footer, 14, 0xdce4ee);
++    const int state = (int)(v.v[43] + 0.5);
++    engine = state == 2 ? "发动机  运行中" : state == 1 ? "发动机  启动中" : "发动机  已熄火";
++  }
++  p.text(p.cx, p.cy + 90, engine, 17, valid(v, 43) ? copper : dimCol);
++  char footer[128];
++  snprintf(footer, sizeof footer, "均耗 %s · 均速 %s",
++           Number(v, 44, 1, " L/100km").s, Number(v, 45, 1, " km/h").s);
++  p.text(p.cx, height - 36, footer, 14, labelCol);
+ }
+ 
+ void buildStaticPage(int key, Byte *dst) {
+diff --git a/src/render.cpp b/src/render.cpp
+index 30854ce..840d3bc 100644
+--- a/src/render.cpp
++++ b/src/render.cpp
+@@ -101,6 +101,7 @@ void snapshot(jcw::View& v, int page, long now) {
+         field(v,16,g.pedalPeak>=0,g.pedalPeak); field(v,17,g.hasBrakePeak && brakePeakFrac>0,brakePeakFrac);
+         field(v,18,mx.has[eng::kGTorque],mx.v[eng::kGTorque]);
+         field(v,19,mx.has[eng::kGPower],mx.v[eng::kGPower]*kw);
++        field(v,28,m.hasSpeed,m.speed);
+         field(v,46,m.hasRpm,m.rpm);
+         field(v,47,g.rpmPeak>0,g.rpmPeak);
+     } else if(page==1) {
+diff --git a/tests/test_jcw_snapshot.cpp b/tests/test_jcw_snapshot.cpp
+index 19d5a79..51a7394 100644
+--- a/tests/test_jcw_snapshot.cpp
++++ b/tests/test_jcw_snapshot.cpp
+@@ -28,6 +28,7 @@ int main(){
+     assert(!renderScreen(out,0,kOnlyChanged));accept=true;
+     assert(renderScreen(out,0,kOnlyChanged)); assert(draws==2 && state==10 && model==99);
+     for(int i=0;i<20;++i) assert(!captured.ok[i]);
++    assert(!captured.ok[28]);
+     assert(!renderScreen(out,0,kOnlyChanged));
+     eng::Metrics& m=g_state.metrics;m.hasRpm=m.hasTorque=true;m.rpm=3000;m.torque=200;g_state.rpmPeak=4500;
+     renderScreen(out,0,kOnlyChanged);assert(captured.ok[7] && fabs(captured.v[7]-62.83)<0.1);
+@@ -47,6 +48,10 @@ int main(){
+     m.hasSpeed=true;m.speed=60;m.hasLon=true;m.lon=-0.425*eng::kAccelPerG;
+     renderScreen(out,0,kOnlyChanged);assert(captured.ok[3] && fabs(captured.v[3]-0.54)<1e-6);
+     assert(captured.ok[17] && fabs(captured.v[17]-0.54)<1e-6);
++    assert(captured.ok[28] && captured.v[28]==60.0);
++    m.speed=61;
++    assert(renderScreen(out,0,kOnlyChanged));
++    assert(captured.ok[28] && captured.v[28]==61.0);
+     m.brake=0;
+     renderScreen(out,0,kOnlyChanged);assert(captured.ok[3] && captured.v[3]==0.0);
+     assert(captured.ok[17] && fabs(captured.v[17]-0.54)<1e-6);

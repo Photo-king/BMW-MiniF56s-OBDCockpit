@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>MINI F56 · 中控工作台</title>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span>MINI</span> Cooper S <small>F56</small></div>
+  <a href="./cooper-s-preview.html">原生预览</a>
+  <a href="./cockpit.html">3D 座舱</a>
+  <button id="fullscreen">全屏预览 ↗</button>
+</header>
+<main>
+  <h1>中控工作台</h1>
+  <p class="vehicle-spec">2022 MINI Cooper S <span>·</span> 8.8″ 中控预览</p>
+  <div class="workspace">
+    <section class="preview" aria-label="中控预览">
+      <div class="preview-info"><span>中控显示</span><span>1280 × 480</span></div>
+      <div id="bezel">
+        <div id="screen">
+          <header class="screen-header">
+            <span><i></i> SIM</span>
+            <nav aria-label="中控页面" id="pages"></nav>
+            <time></time>
+          </header>
+          <div id="instruments"></div>
+        </div>
+      </div>
+      <div class="simulation">
+        <div class="simulation-buttons"><button id="play" aria-label="暂停模拟">Ⅱ</button><div id="modes" aria-label="驾驶场景"></div></div>
+        <label for="speed">模拟车速</label><input id="speed" type="range" min="0" max="260"><output for="speed"></output>
+      </div>
+    </section>
+    <aside class="editor">
+      <header><h2>界面设置</h2><button id="reset">恢复默认</button></header>
+      <label class="color-label" for="accent">主题颜色<input type="color" id="accent"></label>
+      <div class="choices" id="choices"></div>
+      <p>设置自动保存在此浏览器。</p>
+    </aside>
+  </div>
+</main>
+<script type="module" src="/src/studio.js"></script>
+</body>
+</html>

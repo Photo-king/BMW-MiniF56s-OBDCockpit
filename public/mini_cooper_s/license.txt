@@ -1,0 +1,11 @@
+Model Information:
+* title:	Mini Cooper S
+* source:	https://sketchfab.com/3d-models/mini-cooper-s-f9e222b6a78d413398434140212443ea
+* author:	aaflak6443 (https://sketchfab.com/aaflak6443)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Mini Cooper S" (https://sketchfab.com/3d-models/mini-cooper-s-f9e222b6a78d413398434140212443ea) by aaflak6443 (https://sketchfab.com/aaflak6443) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>MINI F56 · Cockpit</title>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<main>
+<header>
+<svg class="logo" viewBox="0 0 112 48" fill="none" stroke="currentColor" stroke-width="3">
+<circle cx="56" cy="24" r="21"/><path d="M0 10h40M6 19h30M12 28h24M18 37h22M112 10H72M106 19H76M100 28H76M94 37H72"/>
+<text x="56" y="28" fill="currentColor" stroke="none" font-size="13" font-weight="900" text-anchor="middle">MINI</text></svg>
+<h1>COOPER <i>S</i></h1><small>F56</small>
+<div class="spacer"></div>
+<span id="status">模拟数据</span><time></time>
+<button id="custom" title="自定义界面"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></svg><span>自定义</span></button>
+<button id="full" title="切换全屏" aria-label="切换全屏"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+</header>
+<section id="cluster">
+<div class="dial"></div>
+<div id="center"><div id="gear"></div><div id="vehicle" title="拖动旋转，双击复位"><span>正在加载 MINI…</span></div>
+<button id="angle" title="切换视角"><svg viewBox="0 0 24 24"><path d="M16 16c4-.7 6-2 6-4 0-5-20-5-20 0 0 2.5 4 4 10 4m-3-3 3 3-3 3"/></svg>360°</button></div>
+<div class="dial"></div>
+</section>
+<section id="metrics"></section>
+<footer>
+<button id="play" aria-label="暂停模拟"></button><b>驾驶模拟</b>
+<nav><button>怠速</button><button>城市</button><button>巡航</button><button>运动</button></nav>
+<label for="speed">车速</label><input id="speed" type="range" min="0" max="260"><output></output>
+</footer>
+</main>
+<dialog>
+<form method="dialog"><h2>自定义界面</h2><button aria-label="关闭">×</button></form>
+<div id="choices"></div>
+<label>主题色<input type="color" id="accent"></label>
+<label>车身颜色<input type="color" id="paint"></label>
+<label>显示车辆<input type="checkbox" id="showCar"></label>
+<label>显示模拟控制栏<input type="checkbox" id="showControls"></label>
+<button id="reset">恢复默认布局</button>
+<p>更改自动保存在当前浏览器。所有读数均为模拟值。</p>
+<a href="/mini_cooper_s/license.txt" target="_blank">Mini Cooper S · aaflak6443 · CC BY 4.0 ↗</a>
+</dialog>
+<script type="module" src="/src/main.js"></script>
+</body></html>
